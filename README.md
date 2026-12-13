@@ -6,7 +6,7 @@ KOSPI200 선물을 대상으로 시세 수신부터 전략 판단, 주문 송신
 
 - 시세(Market Data)와 내 주문의 체결/응답(Execution Report)을 **물리적으로 분리된 경로**로 처리
 - 전략은 브로커를 모름: 주문은 주입된 `OrderService`로만 내고, 브로커 라우팅은 설정이 결정
-- 전략 콜백은 **전략별 단일 큐 + 단일 consumer**에서 순차 실행 (ACK 우선, 시세는 backpressure 시 최신값 유지)
+- 전략 콜백은 **전략별 큐 2개(체결·응답, 시세) + 단일 consumer**에서 순차 실행 (ACK 우선, 시세는 backpressure 시 최신값 유지)
 - 장마감 전량 청산, 재시작 시 포지션 점검, 주문 거부 시 상태 미변경 등 **운영 안전장치** 내장
 
 ---
@@ -64,7 +64,7 @@ graph TD
 | Market Tick | `FuturesSimpleFilled` | 시장 체결 / 현재가 (**내 주문 체결이 아님**) | `on_filled()` |
 | Execution Report | `FuturesSimpleOrderAck` | **내 주문**의 상태 변화 (접수/거절/취소/체결) | `on_ack()` |
 
-- 시장 틱은 트리거와 지표 계산에만 쓰고, 장부·포지션은 Execution Report(`ack_type=Filled`)로만 갱신하는 것이 원칙입니다.
+- 시장 틱은 트리거와 지표 계산에만 쓰고, 장부·포지션은 Execution Report(`ack_type=Filled`)로만 갱신하는 것이 원칙입니다. 다만 예제 전략(`vol_breaking_long` 등)은 체결을 전제로 한 공격적 지정가를 쓰므로, 진입·청산 판단에 쓰는 내부 수량(`position`)은 주문이 접수된 시점에 먼저 바꾸고 장부(`Book`)만 체결 통보로 갱신합니다.
 - 경로도 물리적으로 분리돼 있습니다. `KISConnector`는 시세만 다루고 ACK 형태의 payload는 버리며, `ExecutionReportRouter`는 `FuturesSimpleOrderAck`가 아닌 타입이 들어오면 예외를 냅니다. 장부(`Book.process_ack()`)도 시장 틱은 반영하지 않고 건너뜁니다.
 - `Cancel`(미체결 주문 취소)과 `Offset`(반대매매로 포지션 축소)은 다른 동작으로 다룹니다. 장마감 청산은 Offset이고, 취소는 `OrderService.cancel_future_order()` 경로입니다.
 
@@ -171,7 +171,7 @@ python main.py -v                                 # 모든 모듈 INFO 로그
 - 기본은 **dry-run**입니다. `--send-orders`를 줄 때만 주문이 나가며, 이때 장마감 청산(`KrxExitAll`)도 실제로 주문을 냅니다.
 - 운영 중 즉시 멈추려면 실행 디렉터리에 `KILL` 파일을 만듭니다(예: `touch KILL`). 손실 한도는 `config.yaml`의 `risk.max_loss`입니다.
 - 재시작 복구용 상태는 `state/`에 쌓입니다(git 제외).
-- 종목코드는 `trading_system/config/config.yaml`의 `market_data.kis.subscriptions`에 있습니다. KOSPI200 선물은 분기마다 만기가 돌아오므로 롤오버 때 갱신해야 합니다(현재 `A01612`, 2026년 12월물).
+- 종목코드는 `trading_system/config/config.yaml`의 `market_data.kis.subscriptions`에 있습니다. KOSPI200 선물은 분기마다 만기가 돌아오므로 롤오버 때 갱신해야 합니다. 설정 파일의 `A01612`는 2026년 12월물로 2026-12-10에 만기가 지났으므로, 실행 전에 최근월물 코드로 바꿔야 합니다.
 
 ```bash
 pytest
